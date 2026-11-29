@@ -28,7 +28,9 @@ public class ExpressionManager : MonoBehaviour
 
     private void OnValidate()
     {
-        ApplyPortraitVisibility();
+        // SetActive inside OnValidate in edit mode logs "SendMessage cannot be called during OnValidate";
+        // live toggling is only needed while playtesting.
+        if (Application.isPlaying) ApplyPortraitVisibility();
     }
 
     public void SetPortraitVisible(bool visible)

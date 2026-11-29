@@ -49,16 +49,16 @@ public class PlayerControllerModular : MonoBehaviour
     private void Awake()
     {
         inputActions = new PlayerInputActions();
-        
-        if (config != null)
-        {
-            AssignConfigToComponents();
-        }
 
         // Auto-detect MobileInputHandler on the same GameObject if not assigned
         if (mobileInputHandler == null)
         {
             mobileInputHandler = GetComponent<MobileInputHandler>();
+        }
+
+        if (config != null)
+        {
+            AssignConfigToComponents();
         }
 
         // Platform-aware enable/disable of MobileInputHandler
@@ -204,7 +204,11 @@ public class PlayerControllerModular : MonoBehaviour
         if (stateManager != null) stateManager.config = config;
         if (airDodge != null) airDodge.config = config;
         if (dive != null) dive.config = config;
+        if (mobileInputHandler != null) mobileInputHandler.SetConfig(config);
     }
+
+    /// <summary>Effective touch running mode (Automatic when no config is assigned).</summary>
+    public RunningMode MobileRunningMode => config != null ? config.mobileRunningMode : RunningMode.Automatic;
 
     #region Input Callbacks
     private void OnMove(InputAction.CallbackContext context)
@@ -384,26 +388,29 @@ public class PlayerControllerModular : MonoBehaviour
             states.SetDropDownReleased();
     }
 
+    // Climb goes through MobileInputHandler so the button and the optional grip zone
+    // can't release each other's hold (multitouch).
     public void OnClimbButtonDown()
     {
-        if (states != null)
-            states.wallRunHeld = true;
+        if (mobileInputHandler != null) mobileInputHandler.SetClimbHeld(true);
+        else if (states != null) states.wallRunHeld = true;
     }
 
     public void OnClimbButtonUp()
     {
-        if (states != null)
-            states.wallRunHeld = false;
+        if (mobileInputHandler != null) mobileInputHandler.SetClimbHeld(false);
+        else if (states != null) states.wallRunHeld = false;
     }
 
+    // Run is resolved by MobileInputHandler according to config.mobileRunningMode.
     public void OnRunButtonDown()
     {
-        // Hooked in Phase 2 (Manual RunningMode)
+        if (mobileInputHandler != null) mobileInputHandler.SetRunHeld(true);
     }
 
     public void OnRunButtonUp()
     {
-        // Hooked in Phase 2 (Manual RunningMode)
+        if (mobileInputHandler != null) mobileInputHandler.SetRunHeld(false);
     }
     #endregion
 

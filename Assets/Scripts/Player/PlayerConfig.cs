@@ -1,12 +1,44 @@
 using UnityEngine;
 
+/// <summary>
+/// How forward running is driven on touch devices. PC/Gamepad always use the analog Run axis.
+/// </summary>
+public enum RunningMode
+{
+    /// <summary>Player always runs forward (original mobile behavior, 3-button layout).</summary>
+    Automatic,
+    /// <summary>Hold Run to run. After release the player keeps running for runReleaseGracePeriod.</summary>
+    Manual,
+    /// <summary>Tap Run to toggle running on/off.</summary>
+    Toggle
+}
+
 [CreateAssetMenu(fileName = "PlayerConfig", menuName = "Player/Player Config")]
 public class PlayerConfig : ScriptableObject
 {
     // ====================================
+    // MOBILE RUNNING (EXPERIMENTAL)
+    // ====================================
+
+    [Header("Mobile Running (Experimental)")]
+    [Tooltip("Touch-only. Automatic = always runs (Run button hidden). Manual = hold Run + grace period. Toggle = tap Run to start/stop.")]
+    public RunningMode mobileRunningMode = RunningMode.Manual;
+
+    [Tooltip("Manual mode: seconds the player keeps running after releasing Run. 0 = stop immediately. Start testing with 2.5.")]
+    [Range(0f, 6f)]
+    public float runReleaseGracePeriod = 2.5f;
+
+    [Tooltip("Manual mode: last N seconds of the grace period ramp run input from 1 to 0 (progressive deceleration). 0 = hard stop when grace ends.")]
+    [Range(0f, 3f)]
+    public float runGraceFadeOut = 0f;
+
+    [Tooltip("Manual/Toggle: holding Climb while airborne or on a wall keeps forward pressure so wall catches work without holding Run.")]
+    public bool climbSustainsRun = true;
+
+    // ====================================
     // HORIZONTAL MOVEMENT
     // ====================================
-    
+
     [Header("Horizontal Movement")]
     [Tooltip("Acceleration force when running. Higher = faster acceleration. Recommended: 2500-4000")]
     [Range(1000f, 6000f)]

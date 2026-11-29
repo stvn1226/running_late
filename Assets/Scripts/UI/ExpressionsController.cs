@@ -6,20 +6,27 @@ public class ExpressionsController : MonoBehaviour
     private RawImage rawImage;
     public Texture[] expressions;
 
-    // Start is called once before the first execution of Update after the MonoBehaviour is created
-    void Start()
+    private void Awake()
     {
         rawImage = GetComponent<RawImage>();
     }
 
+    // Lazy lookup: the portrait can start inactive (mobile default) and be enabled later,
+    // so a switch request may arrive before Awake ran.
+    private bool TryGetImage()
+    {
+        if (rawImage == null) rawImage = GetComponent<RawImage>();
+        return rawImage != null;
+    }
+
     public void SwitchImage(Texture newTexture)
     {
-        rawImage.texture = newTexture;
+        if (TryGetImage()) rawImage.texture = newTexture;
     }
 
     public void SwitchImageByNumber(int textureNumber)
     {
-        Texture newTexture = expressions[textureNumber];
-        rawImage.texture = newTexture;
+        if (expressions == null || textureNumber < 0 || textureNumber >= expressions.Length) return;
+        if (TryGetImage()) rawImage.texture = expressions[textureNumber];
     }
 }

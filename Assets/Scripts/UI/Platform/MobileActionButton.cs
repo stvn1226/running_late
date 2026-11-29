@@ -29,6 +29,9 @@ public class MobileActionButton : MonoBehaviour, IPointerDownHandler, IPointerUp
 
     public static int ActiveButtonTouches = 0;
     private bool isPressed = false;
+    private int pointersDown = 0; // Multitouch: two fingers on the same button release only when both lift
+
+    public ButtonAction Action => action;
 
     private PlayerControllerModular _controller;
 
@@ -82,11 +85,11 @@ public class MobileActionButton : MonoBehaviour, IPointerDownHandler, IPointerUp
 
     public void OnPointerDown(PointerEventData eventData)
     {
-        if (!isPressed)
-        {
-            isPressed = true;
-            ActiveButtonTouches++;
-        }
+        pointersDown++;
+        if (isPressed) return; // Already held by another finger; don't re-trigger the action
+
+        isPressed = true;
+        ActiveButtonTouches++;
 
         if (_controller == null)
         {
@@ -109,11 +112,13 @@ public class MobileActionButton : MonoBehaviour, IPointerDownHandler, IPointerUp
 
     public void OnPointerUp(PointerEventData eventData)
     {
-        ReleaseButton();
+        pointersDown = Mathf.Max(0, pointersDown - 1);
+        if (pointersDown == 0) ReleaseButton();
     }
 
     private void ReleaseButton()
     {
+        pointersDown = 0;
         if (!isPressed) return;
 
         isPressed = false;

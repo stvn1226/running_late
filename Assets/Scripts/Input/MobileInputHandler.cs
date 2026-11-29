@@ -1,76 +1,62 @@
+using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.InputSystem.EnhancedTouch;
 using Touch = UnityEngine.InputSystem.EnhancedTouch.Touch;
 
 /// <summary>
-/// Translates single-finger touch gestures into PlayerStates inputs.
+/// Single owner of touch-driven PlayerStates input on mobile.
 ///
-/// Gesture scheme (swipe direction from initial touch point):
-///   Hold still  → WallRun (held while finger is down)
-///   Swipe Up    → Jump
-///   Swipe Down  → Slide (crouch)
-///   Swipe Left  → Kick
-///   Swipe Right → Dive
+/// On-screen buttons (MobileActionButton → PlayerControllerModular) report Run/Climb here,
+/// and this component resolves them into PlayerStates every frame:
 ///
-/// Difficulty balancing:
-///   - swipeThresholdCm is device-independent: the same physical distance on any phone.
-///   - holdActivationDelay is the window the player has to start a swipe before
-///     WallRun is committed. Swipe always wins if it fires first within that window.
-///   - Both gestures require a comparable amount of deliberate intent.
+///   Run  → states.moveInput.x, according to PlayerConfig.mobileRunningMode:
+///            Automatic : always 1 (original behavior).
+///            Manual    : 1 while Run is held, then keeps 1 for runReleaseGracePeriod
+///                        seconds after release (optional fade-out), then 0.
+///            Toggle    : each Run press flips running on/off.
+///   Climb → states.wallRunHeld = climbButtonHeld || rightSideGripHeld.
+///
+/// Jump / Slide go straight to PlayerStates through PlayerControllerModular (unchanged).
+/// The run state is cleared on pause, end panels, disable (countdown, death) and focus loss.
+/// No per-frame allocations: one float timer, no coroutines.
 /// </summary>
 [RequireComponent(typeof(PlayerStates))]
 public class MobileInputHandler : MonoBehaviour
 {
-    // ─── Swipe Thresholds ─────────────────────────────────────────────────────
+    [Header("Right-Side Grip Zone (legacy)")]
+    [Tooltip("Legacy 3-button scheme: holding any empty spot on the right side of the screen acts as Climb. " +
+             "Off by default now that there is a dedicated Climb button (avoids accidental climbs near Run/Jump).")]
+    [SerializeField] private bool enableRightSideGripZone = false;
 
-    [Header("Gesture Thresholds")]
-    [Tooltip("Physical swipe distance in centimeters before a swipe is recognized. " +
-             "Device-independent. Recommended: 0.4–0.8 cm.")]
-    [Range(0.2f, 2f)]
-    [SerializeField] private float swipeThresholdCm = 0.5f;
-
-    [Tooltip("Fallback pixel threshold used when Screen.dpi is unavailable (editor Device Simulator, etc.).")]
-    [Range(20f, 150f)]
-    [SerializeField] private float swipeThresholdFallbackPx = 40f;
-
-    [Tooltip("How much more dominant one axis must be over the other for a clean directional swipe. " +
-             "Lower = more lenient. Recommended: 1.2–1.5.")]
-    [Range(1f, 3f)]
-    [SerializeField] private float axialBias = 1.2f;
-
-    // ─── Hold Timing ──────────────────────────────────────────────────────────
-
-    [Header("Hold Timing")]
-    [Tooltip("Seconds the finger must stay still before WallRun is committed. " +
-             "This is the window the player has to start a swipe instead. " +
-             "Recommended: 0.12–0.2 s.")]
-    [Range(0.05f, 0.5f)]
-    [SerializeField] private float holdActivationDelay = 0.15f;
-
-    // ─── References ───────────────────────────────────────────────────────────
+    [Tooltip("Screen width fraction where the grip zone starts.")]
+    [Range(0.3f, 0.8f)]
+    [SerializeField] private float gripZoneStartX = 0.4f;
 
     [Header("References")]
     [SerializeField] private PlayerStates states;
+    [Tooltip("Fallback only. The PlayerControllerModular's config is used when available so all components read the same asset.")]
     [SerializeField] private PlayerConfig config;
 
-    // ─── Runtime ──────────────────────────────────────────────────────────────
+    // ─── Runtime: Run ─────────────────────────────────────────────────────────
+    private bool  runButtonHeld;
+    private bool  runToggledOn;
+    private float runGraceTimer;   // > 0 while Manual grace period is active
 
-    private float resolvedSwipeThresholdPx;
+    // ─── Runtime: Climb ───────────────────────────────────────────────────────
+    private bool   climbButtonHeld;
+    private Finger gripFinger;
 
-    // ─── Internal state ───────────────────────────────────────────────────────
-
-    private enum GesturePhase  { Idle, Tracking, Committed }
-    private enum GestureAction { None, WallRun, Jump, Slide, Kick, Dive }
-
-    private GesturePhase  phase           = GesturePhase.Idle;
-    private GestureAction committedAction = GestureAction.None;
-    private Vector2       touchStartPosition;
-    private float         touchStartTime;
-
-    // Track the Finger object reference — finger.index is unreliable across
-    // devices and the Device Simulator, so we compare by reference instead.
-    private Finger trackedFinger = null;
+    // ─── Cached ───────────────────────────────────────────────────────────────
     private PlayerControllerModular playerController;
+    private PointerEventData        cachedPointerData;
+    private EventSystem             cachedEventSystem;
+    private readonly List<RaycastResult> raycastResults = new List<RaycastResult>(8);
+
+    // ─── Public read-only state (debug HUD / tests) ───────────────────────────
+    public RunningMode CurrentRunningMode => config != null ? config.mobileRunningMode : RunningMode.Automatic;
+    public bool  IsRunButtonHeld   => runButtonHeld;
+    public float RunGraceRemaining => runGraceTimer;
 
     // ─── Lifecycle ────────────────────────────────────────────────────────────
 
@@ -78,12 +64,11 @@ public class MobileInputHandler : MonoBehaviour
     {
         if (states == null) states = GetComponent<PlayerStates>();
         playerController = GetComponent<PlayerControllerModular>();
-        ResolveSwipeThreshold();
+        ResolveConfig();
     }
 
     private void OnEnable()
     {
-        ResolveSwipeThreshold();
         EnhancedTouchSupport.Enable();
         Touch.onFingerDown += OnFingerDown;
         Touch.onFingerMove += OnFingerMove;
@@ -96,213 +81,217 @@ public class MobileInputHandler : MonoBehaviour
         Touch.onFingerMove -= OnFingerMove;
         Touch.onFingerUp   -= OnFingerUp;
         EnhancedTouchSupport.Disable();
-        ReleaseWallRun();
-        ResetGestureState();
+
+        // Disabled during countdown, by SetInputEnabled(false) and on scene teardown.
+        // Run button "held" is kept on purpose: holding Run through the countdown launches the run.
+        CancelRunGrace();
+        runToggledOn = false;
+        gripFinger = null;
         ReleaseAllInputs();
+    }
+
+    private void OnApplicationFocus(bool hasFocus)
+    {
+        if (!hasFocus) ResetTransientInput();
+    }
+
+    private void OnApplicationPause(bool paused)
+    {
+        if (paused) ResetTransientInput();
     }
 
     private void Update()
     {
-        // Guard: Only auto-run if we are actually in a mobile-controlled state.
-        // This prevents "ghost" movement in the Editor when the script is enabled but the platform isn't mobile.
-        bool shouldAutoRun = true;
-        if (playerController != null)
-        {
-            shouldAutoRun = playerController.IsMobileMode;
-        }
+        // Guard: only drive input when the player is actually in mobile mode.
+        // Prevents ghost movement in the Editor when this component is enabled on desktop.
+        if (playerController != null && !playerController.IsMobileMode) return;
+        if (states == null) return;
 
-        if (!shouldAutoRun)
+        // Pause / Victory / Defeat: cancel run persistence so nothing carries over on resume.
+        if (UIManager.Instance != null && UIManager.Instance.IsPaused)
         {
+            ResetTransientInput();
+            states.moveInput = Vector2.zero;
             return;
         }
 
-        // Inject auto-run every frame, unless the player is staggered so knockback physics work smoothly
-        if (states != null)
-        {
-            if (states.isStaggered)
-                states.moveInput = Vector2.zero;
-            else
-                states.moveInput = Vector2.right;
-        }
+        float runAxis = EvaluateRunAxis(Time.deltaTime);
 
-        // Safety check: if the finger holding wallRun was lost or lifted without event
-        if (wallRunFinger != null && !wallRunFinger.isActive)
+        // Keep knockback physics clean while staggered (original behavior).
+        states.moveInput = states.isStaggered ? Vector2.zero : new Vector2(runAxis, 0f);
+
+        // Safety: the grip finger was lost without an up event.
+        if (gripFinger != null && !gripFinger.isActive)
         {
-            ReleaseWallRun();
+            gripFinger = null;
+            ApplyWallRunHeld();
         }
     }
 
-    // ─── DPI resolution ───────────────────────────────────────────────────────
-
-    /// <summary>
-    /// Converts the physical swipe threshold (cm) into screen pixels for this device.
-    /// Falls back to a fixed value when DPI is unavailable.
-    /// </summary>
-    private void ResolveSwipeThreshold()
+    private void ResolveConfig()
     {
-        const float CmPerInch = 2.54f;
-        float dpi = Screen.dpi;
-
-        resolvedSwipeThresholdPx = dpi > 0f
-            ? swipeThresholdCm / CmPerInch * dpi
-            : swipeThresholdFallbackPx;
-
-        GameLogger.LogInput($"[Mobile] Swipe threshold: {resolvedSwipeThresholdPx:F1}px " +
-                            $"(DPI={dpi:F0}, target={swipeThresholdCm}cm)");
+        if (playerController != null && playerController.GetConfig() != null)
+            config = playerController.GetConfig();
     }
 
-    // ─── Touch callbacks ──────────────────────────────────────────────────────
+    /// <summary>Called by PlayerControllerModular when its config changes.</summary>
+    public void SetConfig(PlayerConfig newConfig)
+    {
+        if (newConfig != null) config = newConfig;
+    }
 
-    private Finger wallRunFinger = null;
+    // ─── Run ──────────────────────────────────────────────────────────────────
+
+    private float EvaluateRunAxis(float deltaTime)
+    {
+        if (config == null) return 1f; // Safe fallback: original auto-run
+
+        float axis;
+        switch (config.mobileRunningMode)
+        {
+            case RunningMode.Manual:
+                if (runButtonHeld)
+                {
+                    axis = 1f;
+                }
+                else if (runGraceTimer > 0f)
+                {
+                    runGraceTimer = Mathf.Max(0f, runGraceTimer - deltaTime);
+                    float fade = config.runGraceFadeOut;
+                    axis = (fade > 0f && runGraceTimer < fade) ? runGraceTimer / fade : 1f;
+                }
+                else
+                {
+                    axis = 0f;
+                }
+                break;
+
+            case RunningMode.Toggle:
+                axis = runToggledOn ? 1f : 0f;
+                break;
+
+            default: // Automatic
+                return 1f;
+        }
+
+        // Climb keeps forward pressure in the air / on a wall so wall catches and
+        // PlayerStateManager's |moveInput.x| > 0.1 wall-run gate keep working.
+        if (axis < 1f && config.climbSustainsRun && states.wallRunHeld &&
+            (states.isWallRunning || !states.isGrounded))
+        {
+            axis = 1f;
+        }
+
+        return axis;
+    }
+
+    public void SetRunHeld(bool held)
+    {
+        if (held == runButtonHeld) return;
+        runButtonHeld = held;
+
+        if (config == null) return;
+
+        if (held)
+        {
+            // Re-press always cancels/restarts the grace period.
+            CancelRunGrace();
+            if (config.mobileRunningMode == RunningMode.Toggle)
+                runToggledOn = !runToggledOn;
+        }
+        else if (config.mobileRunningMode == RunningMode.Manual)
+        {
+            runGraceTimer = config.runReleaseGracePeriod;
+        }
+    }
+
+    public void CancelRunGrace() => runGraceTimer = 0f;
+
+    // ─── Climb ────────────────────────────────────────────────────────────────
+
+    public void SetClimbHeld(bool held)
+    {
+        climbButtonHeld = held;
+        ApplyWallRunHeld();
+    }
+
+    private void ApplyWallRunHeld()
+    {
+        if (states != null)
+            states.wallRunHeld = climbButtonHeld || gripFinger != null;
+    }
+
+    // ─── Legacy right-side grip zone ──────────────────────────────────────────
 
     private void OnFingerDown(Finger finger)
     {
-        // Ignore touches over UI buttons (e.g. Pause button or HUD elements)
-        if (IsPointerOverUI(finger.screenPosition)) return;
+        if (!enableRightSideGripZone || gripFinger != null) return;
+        if (finger.screenPosition.x < Screen.width * gripZoneStartX) return;
+        if (IsPointerOverUI(finger.screenPosition)) return; // Buttons handle themselves
 
-        // Right side of screen (from 40% width to the right edge) acts as the WallRun grip zone
-        if (finger.screenPosition.x >= Screen.width * 0.4f)
-        {
-            wallRunFinger = finger;
-            if (states != null)
-            {
-                states.wallRunHeld = true;
-                GameLogger.LogInput($"[Mobile] Right-side hold started (Finger {finger.index}) -> WallRun HELD");
-            }
-        }
-    }
-
-    /// <summary>
-    /// Robust check to see if a screen position is over any UI element.
-    /// Works universally across all devices and input systems.
-    /// </summary>
-    private bool IsPointerOverUI(Vector2 screenPosition)
-    {
-        if (UnityEngine.EventSystems.EventSystem.current == null) return false;
-        
-        var eventData = new UnityEngine.EventSystems.PointerEventData(UnityEngine.EventSystems.EventSystem.current);
-        eventData.position = screenPosition;
-        
-        var results = new System.Collections.Generic.List<UnityEngine.EventSystems.RaycastResult>();
-        UnityEngine.EventSystems.EventSystem.current.RaycastAll(eventData, results);
-        
-        return results.Count > 0;
+        gripFinger = finger;
+        ApplyWallRunHeld();
     }
 
     private void OnFingerMove(Finger finger)
     {
-        // If the finger holding WallRun slides into the left side or over UI, release it
-        if (finger == wallRunFinger)
+        if (finger != gripFinger) return;
+
+        // Sliding left or onto a button releases the grip.
+        if (finger.screenPosition.x < Screen.width * (gripZoneStartX - 0.05f) || IsPointerOverUI(finger.screenPosition))
         {
-            if (finger.screenPosition.x < Screen.width * 0.35f || IsPointerOverUI(finger.screenPosition))
-            {
-                ReleaseWallRun();
-            }
+            gripFinger = null;
+            ApplyWallRunHeld();
         }
     }
 
     private void OnFingerUp(Finger finger)
     {
-        if (finger == wallRunFinger)
-        {
-            ReleaseWallRun();
-            GameLogger.LogInput($"[Mobile] Right-side hold ended (Finger {finger.index}) -> WallRun RELEASED");
-        }
+        if (finger != gripFinger) return;
+        gripFinger = null;
+        ApplyWallRunHeld();
     }
 
-    private void ReleaseWallRun()
+    /// <summary>Allocation-free check (cached event data and result list).</summary>
+    private bool IsPointerOverUI(Vector2 screenPosition)
     {
-        wallRunFinger = null;
-        if (states != null)
+        EventSystem eventSystem = EventSystem.current;
+        if (eventSystem == null) return false;
+
+        if (cachedPointerData == null || cachedEventSystem != eventSystem)
         {
-            states.wallRunHeld = false;
-        }
-    }
-
-    // ─── Action dispatch ──────────────────────────────────────────────────────
-
-    private void CommitAction(GestureAction action)
-    {
-        if (committedAction != GestureAction.None) return; // Already locked in
-
-        committedAction = action;
-        phase           = GesturePhase.Committed;
-        ApplyActionStart(action);
-        GameLogger.LogInput($"[Mobile] Committed: {action}");
-    }
-
-    private void ApplyActionStart(GestureAction action)
-    {
-        if (states == null) return;
-
-        switch (action)
-        {
-            case GestureAction.WallRun:
-                states.wallRunHeld = true;
-                break;
-
-            case GestureAction.Jump:
-                states.SetJumpPressed();
-                if (config != null)
-                    states.jumpBufferTimer = config.jumpBufferTime;
-                break;
-
-            case GestureAction.Slide:
-                states.crouchHeld = true;
-                if (config != null && !states.isGrounded)
-                    states.BufferCrouchInput(config.longJumpBufferTime);
-                break;
-
-            case GestureAction.Kick:
-                if (config != null)
-                    states.SetKickPressed(config.kickDuration);
-                break;
-
-            case GestureAction.Dive:
-                states.SetDivePressed();
-                break;
-        }
-    }
-
-    private void ReleaseCurrentAction()
-    {
-        if (states == null) return;
-
-        switch (committedAction)
-        {
-            case GestureAction.WallRun:
-                states.wallRunHeld = false;
-                break;
-
-            case GestureAction.Slide:
-                states.crouchHeld = false;
-                break;
-
-            case GestureAction.Jump:
-                states.SetJumpReleased();
-                break;
-
-            // Kick and Dive are fire-and-forget — no release needed
+            cachedPointerData = new PointerEventData(eventSystem);
+            cachedEventSystem = eventSystem;
         }
 
-        if (committedAction != GestureAction.None)
-            GameLogger.LogInput($"[Mobile] Released: {committedAction}");
+        cachedPointerData.Reset();
+        cachedPointerData.position = screenPosition;
+        raycastResults.Clear();
+        eventSystem.RaycastAll(cachedPointerData, raycastResults);
+        return raycastResults.Count > 0;
+    }
+
+    // ─── Cleanup ──────────────────────────────────────────────────────────────
+
+    /// <summary>Clears everything a lost touch could leave stuck (pause, focus loss, end panels).</summary>
+    private void ResetTransientInput()
+    {
+        runButtonHeld = false;
+        runToggledOn = false;
+        CancelRunGrace();
+        climbButtonHeld = false;
+        gripFinger = null;
+        ApplyWallRunHeld();
     }
 
     private void ReleaseAllInputs()
     {
         if (states == null) return;
 
+        climbButtonHeld = false;
         states.wallRunHeld = false;
         states.crouchHeld  = false;
         states.moveInput   = Vector2.zero;
         states.SetJumpReleased();
-    }
-
-    private void ResetGestureState()
-    {
-        phase           = GesturePhase.Idle;
-        committedAction = GestureAction.None;
-        trackedFinger   = null;
     }
 }
