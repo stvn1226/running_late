@@ -383,6 +383,28 @@ public class PlayerControllerModular : MonoBehaviour
         if (states != null)
             states.SetDropDownReleased();
     }
+
+    public void OnClimbButtonDown()
+    {
+        if (states != null)
+            states.wallRunHeld = true;
+    }
+
+    public void OnClimbButtonUp()
+    {
+        if (states != null)
+            states.wallRunHeld = false;
+    }
+
+    public void OnRunButtonDown()
+    {
+        // Hooked in Phase 2 (Manual RunningMode)
+    }
+
+    public void OnRunButtonUp()
+    {
+        // Hooked in Phase 2 (Manual RunningMode)
+    }
     #endregion
 
     #region Component Management

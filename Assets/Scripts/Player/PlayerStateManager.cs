@@ -28,7 +28,10 @@ public class PlayerStateManager : MonoBehaviour
     private void Update()
     {
         HandleStates();
-        HandleExpressionChange();
+        if (ExpressionManager.Instance != null && ExpressionManager.Instance.IsPortraitVisible)
+        {
+            HandleExpressionChange();
+        }
 
         // CableManager.instance.isFastFalling = states.crouchHeld;
         if (CableManager.instance != null && states != null)

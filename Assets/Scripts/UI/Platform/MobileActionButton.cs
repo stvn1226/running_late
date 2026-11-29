@@ -19,7 +19,9 @@ public class MobileActionButton : MonoBehaviour, IPointerDownHandler, IPointerUp
         Slide,
         Kick,
         Dive,
-        DropDown
+        DropDown,
+        Climb,
+        Run
     }
 
     [Tooltip("Which action this button triggers.")]
@@ -51,12 +53,23 @@ public class MobileActionButton : MonoBehaviour, IPointerDownHandler, IPointerUp
     private void OnDisable()
     {
         SpawnManager.OnPlayerSpawned -= OnPlayerSpawned;
+        ReleaseButton();
         _controller = null;
-        
-        if (isPressed)
+    }
+
+    private void OnApplicationFocus(bool hasFocus)
+    {
+        if (!hasFocus)
         {
-            isPressed = false;
-            ActiveButtonTouches--;
+            ReleaseButton();
+        }
+    }
+
+    private void OnApplicationPause(bool pauseStatus)
+    {
+        if (pauseStatus)
+        {
+            ReleaseButton();
         }
     }
 
@@ -89,16 +102,22 @@ public class MobileActionButton : MonoBehaviour, IPointerDownHandler, IPointerUp
             case ButtonAction.Kick:     _controller.OnKickButton();         break;
             case ButtonAction.Dive:     _controller.OnDiveButton();         break;
             case ButtonAction.DropDown: _controller.OnDropDownButtonDown(); break;
+            case ButtonAction.Climb:    _controller.OnClimbButtonDown();    break;
+            case ButtonAction.Run:      _controller.OnRunButtonDown();      break;
         }
     }
 
     public void OnPointerUp(PointerEventData eventData)
     {
-        if (isPressed)
-        {
-            isPressed = false;
-            ActiveButtonTouches--;
-        }
+        ReleaseButton();
+    }
+
+    private void ReleaseButton()
+    {
+        if (!isPressed) return;
+
+        isPressed = false;
+        ActiveButtonTouches = Mathf.Max(0, ActiveButtonTouches - 1);
 
         if (_controller == null) return;
 
@@ -107,6 +126,8 @@ public class MobileActionButton : MonoBehaviour, IPointerDownHandler, IPointerUp
             case ButtonAction.Jump:     _controller.OnJumpButtonUp();     break;
             case ButtonAction.Slide:    _controller.OnSlideButtonUp();    break;
             case ButtonAction.DropDown: _controller.OnDropDownButtonUp(); break;
+            case ButtonAction.Climb:    _controller.OnClimbButtonUp();    break;
+            case ButtonAction.Run:      _controller.OnRunButtonUp();      break;
             // Kick and Dive are fire-and-forget, no release needed
         }
     }
