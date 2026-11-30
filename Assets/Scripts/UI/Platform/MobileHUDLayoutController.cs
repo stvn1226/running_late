@@ -4,70 +4,82 @@ using UnityEngine.UI;
 namespace UI.Platform
 {
     /// <summary>
-    /// Inspector-driven helper for playtesting mobile control ergonomics without touching code:
-    /// thumb-group elevation/margin/scale/spacing, Pause button placement, and Run button
-    /// visibility per PlayerConfig.mobileRunningMode (Automatic = 3-button layout).
+    /// Thumb-zone layout for the mobile HUD (landscape), tweakable from the Inspector.
     ///
-    /// Lives on SafeAreaRoot, so every offset is already inside Screen.safeArea and expressed in
-    /// CanvasScaler reference-resolution units (1920x1080, match 0.5).
+    /// Each control group is pinned to its bottom corner of the safe area. Inside a group the two
+    /// buttons sit on a diagonal that follows the thumb's arc: the "outer" button low and close to
+    /// the screen edge (resting thumb position), the "inner" button higher and further in.
+    /// Positions are button CENTERS measured from the bottom corner, inward, in CanvasScaler
+    /// reference units (1920x1080, match 0.5) and mirrored for the right side.
+    ///
+    /// Also keeps the progress bar between the two groups, places the Pause button, and hides the
+    /// Run button when PlayerConfig.mobileRunningMode is Automatic (3-button A/B layout).
     /// </summary>
     public class MobileHUDLayoutController : MonoBehaviour
     {
-        [Header("Control Containers")]
+        [Header("Control Groups (bottom-left / bottom-right)")]
         [SerializeField] private RectTransform leftControlsGroup;
         [SerializeField] private RectTransform rightControlsGroup;
 
-        [Header("Ergonomics (Reference Resolution Units)")]
-        [Tooltip("Bottom-left anchored. Y keeps the buttons above the progress bar, in the lower-middle thumb arc.")]
-        [SerializeField] private Vector2 leftGroupOffset = new Vector2(90f, 320f);
-        [Tooltip("Bottom-right anchored (use negative X).")]
-        [SerializeField] private Vector2 rightGroupOffset = new Vector2(-90f, 320f);
+        [Header("Button Assignment")]
+        [SerializeField] private MobileActionButton.ButtonAction leftOuterAction  = MobileActionButton.ButtonAction.Climb;
+        [SerializeField] private MobileActionButton.ButtonAction leftInnerAction  = MobileActionButton.ButtonAction.Slide;
+        [SerializeField] private MobileActionButton.ButtonAction rightOuterAction = MobileActionButton.ButtonAction.Jump;
+        [SerializeField] private MobileActionButton.ButtonAction rightInnerAction = MobileActionButton.ButtonAction.Run;
 
-        [Range(0.5f, 1.5f)]
+        [Header("Thumb Zone (reference units, from the bottom corner, inward)")]
+        [Tooltip("Button diameter. 170 ≈ 1.2 cm on a 6.7\" phone. Keep ≥ 150.")]
+        [Range(120f, 240f)]
+        [SerializeField] private float buttonSize = 170f;
+
+        [Tooltip("Center of the button under the resting thumb: low and near the edge.")]
+        [SerializeField] private Vector2 outerButtonCenter = new Vector2(150f, 140f);
+
+        [Tooltip("Center of the second button: higher and further in, along the thumb arc.")]
+        [SerializeField] private Vector2 innerButtonCenter = new Vector2(350f, 245f);
+
+        [Tooltip("Scales both groups from their corner (sizes and distances).")]
+        [Range(0.6f, 1.5f)]
         [SerializeField] private float controlsScale = 1f;
 
-        [Tooltip("Gap between the two buttons of each group (HorizontalLayoutGroup.spacing). Larger = fewer accidental presses.")]
-        [Range(0f, 120f)]
-        [SerializeField] private float buttonSpacing = 36f;
+        [Tooltip("Button opacity so obstacles entering from the right edge stay visible. Touch is unaffected.")]
+        [Range(0.3f, 1f)]
+        [SerializeField] private float controlsAlpha = 0.8f;
+
+        [Header("Progress Bar")]
+        [Tooltip("Progress + ProgressOverlay are inset so they never sit under the thumbs. Auto-found by name when empty.")]
+        [SerializeField] private RectTransform[] progressBars;
+        [Tooltip("Extra gap between the inner buttons and the bar ends.")]
+        [Range(0f, 200f)]
+        [SerializeField] private float progressBarGap = 40f;
 
         [Header("Pause Button")]
         [Tooltip("Defaults to a child named 'PauseButton' when empty.")]
         [SerializeField] private RectTransform pauseButton;
-        [Tooltip("Top-left by default: away from both thumb zones and from the top-center Timer.")]
+        [Tooltip("Top-left: away from both thumb zones and from the top-center Timer.")]
         [SerializeField] private Vector2 pauseAnchor = new Vector2(0f, 1f);
-        [SerializeField] private Vector2 pauseOffset = new Vector2(70f, -70f);
-        [Range(48f, 140f)]
-        [SerializeField] private float pauseSize = 72f;
+        [SerializeField] private Vector2 pauseOffset = new Vector2(75f, -75f);
+        [Range(60f, 140f)]
+        [SerializeField] private float pauseSize = 90f;
 
         [Header("Running Mode")]
-        [Tooltip("Hide the Run button when the player's config uses RunningMode.Automatic (A/B layout comparison).")]
+        [Tooltip("Hide the Run button when the player's config uses RunningMode.Automatic.")]
         [SerializeField] private bool hideRunButtonInAutomatic = true;
 
-        private GameObject runButtonRoot;
-        private bool runButtonSearched;
-
-        private void OnEnable()
-        {
-            SpawnManager.OnPlayerSpawned += OnPlayerSpawned;
-        }
-
-        private void OnDisable()
-        {
-            SpawnManager.OnPlayerSpawned -= OnPlayerSpawned;
-        }
+        private void OnEnable()  => SpawnManager.OnPlayerSpawned += OnPlayerSpawned;
+        private void OnDisable() => SpawnManager.OnPlayerSpawned -= OnPlayerSpawned;
 
         private void Start()
         {
             ApplyLayout();
+            ApplyAlpha(leftControlsGroup);
+            ApplyAlpha(rightControlsGroup);
 
             GameObject existing = SpawnManager.Instance != null ? SpawnManager.Instance.GetCurrentPlayer() : null;
             if (existing != null) OnPlayerSpawned(existing);
         }
 
-        private void OnValidate()
-        {
-            ApplyLayout();
-        }
+        private void OnValidate() => ApplyLayout();
 
         private void OnPlayerSpawned(GameObject player)
         {
@@ -79,64 +91,122 @@ namespace UI.Platform
         /// <summary>Shows/hides the Run button. Called on spawn; call again after changing the mode at runtime.</summary>
         public void ApplyRunningMode(RunningMode mode)
         {
-            GameObject runRoot = FindRunButtonRoot();
-            if (runRoot == null) return;
-
             bool show = !(hideRunButtonInAutomatic && mode == RunningMode.Automatic);
-            if (runRoot.activeSelf != show) runRoot.SetActive(show);
+            SetActionVisible(rightControlsGroup, MobileActionButton.ButtonAction.Run, show);
+            SetActionVisible(leftControlsGroup,  MobileActionButton.ButtonAction.Run, show);
         }
 
         [ContextMenu("Apply Layout")]
         public void ApplyLayout()
         {
-            Vector3 scale = new Vector3(controlsScale, controlsScale, 1f);
-
-            ApplyGroup(leftControlsGroup, leftGroupOffset, scale);
-            ApplyGroup(rightControlsGroup, rightGroupOffset, scale);
-
-            if (pauseButton == null)
-            {
-                Transform found = transform.Find("PauseButton");
-                if (found != null) pauseButton = found as RectTransform;
-            }
-
-            if (pauseButton != null)
-            {
-                pauseButton.anchorMin = pauseAnchor;
-                pauseButton.anchorMax = pauseAnchor;
-                pauseButton.pivot = new Vector2(0.5f, 0.5f);
-                pauseButton.anchoredPosition = pauseOffset;
-                pauseButton.sizeDelta = new Vector2(pauseSize, pauseSize);
-            }
+            LayoutGroup(leftControlsGroup,  isRight: false, leftOuterAction,  leftInnerAction);
+            LayoutGroup(rightControlsGroup, isRight: true,  rightOuterAction, rightInnerAction);
+            LayoutProgressBars();
+            LayoutPauseButton();
         }
 
-        private void ApplyGroup(RectTransform group, Vector2 offset, Vector3 scale)
+        // ─── Groups ───────────────────────────────────────────────────────────
+
+        private void LayoutGroup(RectTransform group, bool isRight,
+                                 MobileActionButton.ButtonAction outerAction,
+                                 MobileActionButton.ButtonAction innerAction)
         {
             if (group == null) return;
 
-            group.anchoredPosition = offset;
-            group.localScale = scale;
+            // Explicit positions replace the old horizontal row.
+            var row = group.GetComponent<HorizontalLayoutGroup>();
+            if (row != null) row.enabled = false;
 
-            var layout = group.GetComponent<HorizontalLayoutGroup>();
-            if (layout != null) layout.spacing = buttonSpacing;
+            Vector2 corner = new Vector2(isRight ? 1f : 0f, 0f);
+            group.anchorMin = corner;
+            group.anchorMax = corner;
+            group.pivot = corner;
+            group.anchoredPosition = Vector2.zero;
+            group.sizeDelta = GroupExtent();
+            group.localScale = new Vector3(controlsScale, controlsScale, 1f);
+
+            PlaceButton(FindActionRoot(group, outerAction), outerButtonCenter, isRight, corner);
+            PlaceButton(FindActionRoot(group, innerAction), innerButtonCenter, isRight, corner);
         }
 
-        /// <summary>Top-level child of a control group that owns the Run MobileActionButton.</summary>
-        private GameObject FindRunButtonRoot()
+        private void PlaceButton(RectTransform button, Vector2 center, bool isRight, Vector2 corner)
         {
-            if (runButtonSearched) return runButtonRoot;
-            runButtonSearched = true;
+            if (button == null) return;
 
-            runButtonRoot = FindActionRoot(rightControlsGroup, MobileActionButton.ButtonAction.Run)
-                            ?? FindActionRoot(leftControlsGroup, MobileActionButton.ButtonAction.Run);
-            return runButtonRoot;
+            button.anchorMin = corner;
+            button.anchorMax = corner;
+            button.pivot = new Vector2(0.5f, 0.5f);
+            button.sizeDelta = new Vector2(buttonSize, buttonSize);
+            button.anchoredPosition = new Vector2(isRight ? -center.x : center.x, center.y);
         }
 
-        private static GameObject FindActionRoot(RectTransform group, MobileActionButton.ButtonAction action)
+        private Vector2 GroupExtent()
+        {
+            float half = buttonSize * 0.5f;
+            return new Vector2(Mathf.Max(outerButtonCenter.x, innerButtonCenter.x) + half,
+                               Mathf.Max(outerButtonCenter.y, innerButtonCenter.y) + half);
+        }
+
+        // ─── Progress bar / Pause ─────────────────────────────────────────────
+
+        private void LayoutProgressBars()
+        {
+            if (progressBars == null || progressBars.Length == 0)
+            {
+                var bar = transform.Find("Progress") as RectTransform;
+                var overlay = transform.Find("ProgressOverlay") as RectTransform;
+                if (bar == null && overlay == null) return;
+                progressBars = new[] { bar, overlay };
+            }
+
+            // Bars end where the inner buttons' footprint ends (scaled), plus a gap.
+            float inset = (Mathf.Max(outerButtonCenter.x, innerButtonCenter.x) + buttonSize * 0.5f) * controlsScale
+                          + progressBarGap;
+
+            for (int i = 0; i < progressBars.Length; i++)
+            {
+                RectTransform bar = progressBars[i];
+                if (bar == null) continue;
+                bar.offsetMin = new Vector2(inset, bar.offsetMin.y);
+                bar.offsetMax = new Vector2(-inset, bar.offsetMax.y);
+            }
+        }
+
+        private void LayoutPauseButton()
+        {
+            if (pauseButton == null) pauseButton = transform.Find("PauseButton") as RectTransform;
+            if (pauseButton == null) return;
+
+            pauseButton.anchorMin = pauseAnchor;
+            pauseButton.anchorMax = pauseAnchor;
+            pauseButton.pivot = new Vector2(0.5f, 0.5f);
+            pauseButton.anchoredPosition = pauseOffset;
+            pauseButton.sizeDelta = new Vector2(pauseSize, pauseSize);
+        }
+
+        // ─── Helpers ──────────────────────────────────────────────────────────
+
+        // Runtime only: AddComponent is not allowed from OnValidate.
+        private void ApplyAlpha(RectTransform group)
+        {
+            if (group == null) return;
+            var canvasGroup = group.GetComponent<CanvasGroup>();
+            if (canvasGroup == null) canvasGroup = group.gameObject.AddComponent<CanvasGroup>();
+            canvasGroup.alpha = controlsAlpha;
+        }
+
+        private static void SetActionVisible(RectTransform group, MobileActionButton.ButtonAction action, bool visible)
+        {
+            RectTransform root = FindActionRoot(group, action);
+            if (root != null && root.gameObject.activeSelf != visible) root.gameObject.SetActive(visible);
+        }
+
+        /// <summary>Direct child of the group that owns the MobileActionButton for this action (inactive included).</summary>
+        private static RectTransform FindActionRoot(RectTransform group, MobileActionButton.ButtonAction action)
         {
             if (group == null) return null;
 
-            // One-time search (not per frame).
+            // Called on Start/OnValidate/spawn only, never per frame.
             var buttons = group.GetComponentsInChildren<MobileActionButton>(true);
             for (int i = 0; i < buttons.Length; i++)
             {
@@ -144,7 +214,7 @@ namespace UI.Platform
 
                 Transform t = buttons[i].transform;
                 while (t.parent != null && t.parent != group) t = t.parent;
-                return t.parent == group ? t.gameObject : null;
+                return t.parent == group ? t as RectTransform : null;
             }
             return null;
         }
