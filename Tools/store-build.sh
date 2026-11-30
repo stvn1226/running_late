@@ -41,7 +41,12 @@ if (( upload )); then
  fi
 fi
 out=${RL_OUTPUT_DIR:-"$ROOT/Builds/store-test/$platform/$version-$number"}
-if [[ -e "$out" ]]; then echo "Output already exists: $out; choose another RL_OUTPUT_DIR or build number." >&2; exit 1; fi
+if [[ -e "$out" ]]; then
+  base="$out"; attempt=2
+  while [[ -e "$base-attempt-$attempt" ]]; do attempt=$((attempt + 1)); done
+  out="$base-attempt-$attempt"
+  echo "Previous output preserved; using $out"
+fi
 mkdir -p "$out"
 export RL_PLATFORM=$platform RL_VERSION=$version RL_BUILD_NUMBER=$number
 if [[ $platform == android ]]; then RL_OUTPUT="$out/RunningLate.aab"; else RL_OUTPUT="$out/xcode"; fi
