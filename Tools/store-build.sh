@@ -78,7 +78,18 @@ else
   /usr/bin/plutil -insert signingStyle -string automatic "$RL_EXPORT_OPTIONS"
   /usr/bin/plutil -insert teamID -string "$RL_APPLE_TEAM_ID" "$RL_EXPORT_OPTIONS"
  fi
- xcodebuild -project "$RL_OUTPUT/Unity-iPhone.xcodeproj" -scheme Unity-iPhone -configuration Release -destination 'generic/platform=iOS' -archivePath "$out/RunningLate.xcarchive" DEVELOPMENT_TEAM="$RL_APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic -allowProvisioningUpdates archive > "$out/xcode-archive.log" 2>&1 || { echo "Archive failed; see $out/xcode-archive.log" >&2; exit 1; }
+ if [[ -f "$RL_OUTPUT/Podfile" ]]; then
+  command -v pod >/dev/null || { echo 'CocoaPods is required: install it and rerun the build. Unity created a Podfile.' >&2; exit 1; }
+  echo 'Installing CocoaPods dependencies...'
+  (cd "$RL_OUTPUT" && pod install) > "$out/cocoapods.log" 2>&1 || { echo "CocoaPods failed; see $out/cocoapods.log" >&2; exit 1; }
+  [[ -d "$RL_OUTPUT/Unity-iPhone.xcworkspace" ]] || { echo "CocoaPods did not create Unity-iPhone.xcworkspace; see $out/cocoapods.log" >&2; exit 1; }
+  xcode_input=(-workspace "$RL_OUTPUT/Unity-iPhone.xcworkspace")
+ elif [[ -d "$RL_OUTPUT/Unity-iPhone.xcworkspace" ]]; then
+  xcode_input=(-workspace "$RL_OUTPUT/Unity-iPhone.xcworkspace")
+ else
+  xcode_input=(-project "$RL_OUTPUT/Unity-iPhone.xcodeproj")
+ fi
+ xcodebuild "${xcode_input[@]}" -scheme Unity-iPhone -configuration Release -destination 'generic/platform=iOS' -archivePath "$out/RunningLate.xcarchive" DEVELOPMENT_TEAM="$RL_APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic -allowProvisioningUpdates archive > "$out/xcode-archive.log" 2>&1 || { echo "Archive failed; see $out/xcode-archive.log" >&2; exit 1; }
  xcodebuild -exportArchive -archivePath "$out/RunningLate.xcarchive" -exportPath "$out/ipa" -exportOptionsPlist "$RL_EXPORT_OPTIONS" > "$out/xcode-export.log" 2>&1 || { echo "Export failed; see $out/xcode-export.log" >&2; exit 1; }
  shopt -s nullglob; ipas=("$out"/ipa/*.ipa); [[ ${#ipas[@]} == 1 ]] || { echo 'Expected exactly one IPA.' >&2; exit 1; }
  echo "BUILD SUCCEEDED: ${ipas[0]}"
