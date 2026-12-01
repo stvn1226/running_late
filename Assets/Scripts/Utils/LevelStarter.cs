@@ -166,6 +166,7 @@ public class LevelStarter : MonoBehaviour
             pathMode = (LevelPathMode)savedPathMode;
             GameLogger.Log("LEVEL", $"Loaded PathMode from settings: {pathMode}");
         }
+        EnforcePlatformPathMode();
 
         if (LevelManager.Instance != null)
         {
@@ -234,6 +235,9 @@ public class LevelStarter : MonoBehaviour
             PlayerPrefs.DeleteKey("NewLevelSeed");
             GameLogger.Log("LEVEL", $"New level with manual seed: {newSeed}");
         }
+
+        // Retry / saved / leaderboard levels may carry DualPath from desktop.
+        EnforcePlatformPathMode();
 
         if (homeMask != null)
         {
@@ -352,8 +356,34 @@ public class LevelStarter : MonoBehaviour
         hasGenerated = false;
     }
 
+    /// <summary>
+    /// Mobile builds only support the single path (no Double Decker). Desktop keeps both.
+    /// UNITY_ANDROID / UNITY_IOS are also defined in the Editor when that build target is active.
+    /// </summary>
+    public static bool IsSinglePathOnly
+    {
+        get
+        {
+#if UNITY_ANDROID || UNITY_IOS
+            return true;
+#else
+            return Application.isMobilePlatform;
+#endif
+        }
+    }
+
+    private void EnforcePlatformPathMode()
+    {
+        if (IsSinglePathOnly && pathMode != LevelPathMode.SingleSidewalk)
+        {
+            GameLogger.Log("LEVEL", $"PathMode {pathMode} not available on mobile -> SingleSidewalk");
+            pathMode = LevelPathMode.SingleSidewalk;
+        }
+    }
+
     private IEnumerator GenerateLevelWithDelay()
     {
+        EnforcePlatformPathMode();
         OnLevelGenerationStarted?.Invoke();
         generationStartTime = DateTime.Now;
 

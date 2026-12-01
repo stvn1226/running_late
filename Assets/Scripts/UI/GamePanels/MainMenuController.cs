@@ -49,7 +49,18 @@ public class MainMenuController : MonoBehaviour
             gameplayCanvas.gameObject.SetActive(false);
         }
 
-        if (pathModeToggle != null)
+        if (LevelStarter.IsSinglePathOnly)
+        {
+            // Mobile: single path only, no Double Decker choice.
+            PlayerPrefs.SetInt("PathMode", (int)LevelPathMode.SingleSidewalk);
+            if (pathModeToggle != null)
+            {
+                Transform parent = pathModeToggle.transform.parent;
+                GameObject toHide = parent != null && parent.name == "PathToggles" ? parent.gameObject : pathModeToggle.gameObject;
+                toHide.SetActive(false);
+            }
+        }
+        else if (pathModeToggle != null)
         {
             // 0 = DualPath (default), 1 = SingleSidewalk
             int savedMode = PlayerPrefs.GetInt("PathMode", 0);
@@ -323,6 +334,7 @@ public class MainMenuController : MonoBehaviour
     public void SetDualPathMode(bool isDualPath)
     {
         // 0 = DualPath, 1 = SingleSidewalk
+        if (LevelStarter.IsSinglePathOnly) isDualPath = false;
         int mode = isDualPath ? 0 : 1;
         PlayerPrefs.SetInt("PathMode", mode);
         PlayerPrefs.Save();

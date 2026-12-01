@@ -8488,23 +8488,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::UI.Platform.MobileHUDLayoutController
   leftControlsGroup: {fileID: 96584977097955392}
   rightControlsGroup: {fileID: 2098304010285375279}
-  leftOuterAction: 5
-  leftInnerAction: 1
-  rightOuterAction: 0
-  rightInnerAction: 6
-  buttonSize: 170
-  outerButtonCenter: {x: 150, y: 140}
-  innerButtonCenter: {x: 350, y: 245}
-  controlsScale: 1
   controlsAlpha: 0.8
-  progressBars:
-  - {fileID: 1635025752}
-  - {fileID: 1099705103}
-  progressBarGap: 40
-  pauseButton: {fileID: 87501448}
-  pauseAnchor: {x: 0, y: 1}
-  pauseOffset: {x: 75, y: -75}
-  pauseSize: 90
   hideRunButtonInAutomatic: 1
 --- !u!114 &2027581067
 MonoBehaviour:
