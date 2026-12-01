@@ -1,16 +1,21 @@
-# Running Late: builds de prueba
+# Running Late: compilaciones para pruebas
 
-Requisitos: Unity de la versión exacta en `ProjectSettings/ProjectVersion.txt` con módulos de la plataforma, proyecto cerrado en Unity para ejecutar batch, y para subir, fastlane. Los builds se guardan en `Builds/store-test/`.
+Requiere Unity de la versión exacta del proyecto con el módulo de plataforma, proyecto cerrado y fastlane para subir. Por defecto compila y sube a Play Internal o TestFlight. Ejemplos (confirma que los números no fueron usados en las tiendas):
 
 ```sh
-Tools/store-build.sh android --version 1.0.3 --build-number 6
-Tools/store-build.sh android --version 1.0.3 --build-number 6 --upload
-Tools/store-build.sh ios --version 1.0.3 --build-number 3
-Tools/store-build.sh ios --version 1.0.3 --build-number 3 --upload
+Tools/store-build.sh android --version 1.0.3 --build-number 8
+Tools/store-build.sh ios --version 1.0.3 --build-number 4
 ```
 
-Los números son ejemplos: comprueba primero los últimos usados en la tienda; el script no consulta los contadores y Google/Apple pueden rechazar duplicados. Android utiliza el asset `BuildCredentials` y su keystore existente: confirma que la ruta corresponde a la firma correcta; no generes ni reemplaces claves. Para subir, configura `RL_PLAY_JSON` con la ruta del JSON de cuenta de servicio con acceso a Play y `RL_ANDROID_PACKAGE` con el ID exacto de la aplicación de Play. La pista es `internal`.
+Crea una sola vez `~/.config/running-late/store.env` con permisos `chmod 600`, fuera de Git. Contiene asignaciones shell de confianza como:
 
-iOS requiere Xcode, una identidad y perfil de firma válidos, `RL_APPLE_TEAM_ID` y `RL_EXPORT_OPTIONS` con la ruta a un exportOptions.plist existente. Para subir, `RL_ASC_KEY_JSON` apunta al JSON de clave API de App Store Connect que acepta fastlane. No guardes estas credenciales en el repositorio.
+```sh
+RL_PLAY_JSON='/ruta/privada/cuenta-google-play.json'
+RL_ANDROID_PACKAGE='id.exacto.de.play.console'
+RL_APPLE_TEAM_ID='ID_EQUIPO_APPLE'
+RL_ASC_KEY_JSON='/ruta/privada/clave-fastlane-app-store-connect.json'
+```
 
-Opcionales: `RL_UNITY` para especificar el ejecutable de Unity de la versión requerida, `RL_OUTPUT_DIR` para la salida. El script compila con las escenas habilitadas del proyecto, y genera logs de Unity y Xcode en la carpeta de salida. No envía a revisión ni publica en producción. Una subida exitosa no confirma procesamiento ni disponibilidad para testers. El build en batch puede modificar ajustes locales de Unity; revísalos antes de hacer commit.
+Android necesita el keystore existente configurado; no reemplaces la clave. iOS requiere Xcode, cuenta, certificado y perfiles válidos. El script genera un plist de exportación con firma automática; para firma manual configura `RL_EXPORT_OPTIONS` con la ruta a un plist existente. No guarda secretos en Git ni rota claves.
+
+Usa `--build-only` para generar AAB o IPA sin subir; `--xcode-only` exporta el proyecto Xcode de iOS sin requerir firma ni acceso de tienda. `--upload` sigue siendo válido. Los intentos usan carpetas distintas en `Builds/store-test/`. Los logs de Unity/Xcode están allí. Una subida aceptada no prueba procesamiento de tienda ni disponibilidad para testers. El script no envía a revisión pública ni publica en producción; revisa los ajustes de Unity antes de hacer commit.
