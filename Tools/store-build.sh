@@ -90,7 +90,7 @@ else
   xcode_input=(-project "$RL_OUTPUT/Unity-iPhone.xcodeproj")
  fi
  xcodebuild "${xcode_input[@]}" -scheme Unity-iPhone -configuration Release -destination 'generic/platform=iOS' -archivePath "$out/RunningLate.xcarchive" DEVELOPMENT_TEAM="$RL_APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic -allowProvisioningUpdates archive > "$out/xcode-archive.log" 2>&1 || { echo "Archive failed; see $out/xcode-archive.log" >&2; exit 1; }
- xcodebuild -exportArchive -archivePath "$out/RunningLate.xcarchive" -exportPath "$out/ipa" -exportOptionsPlist "$RL_EXPORT_OPTIONS" > "$out/xcode-export.log" 2>&1 || { echo "Export failed; see $out/xcode-export.log" >&2; exit 1; }
+ xcodebuild -exportArchive -archivePath "$out/RunningLate.xcarchive" -exportPath "$out/ipa" -exportOptionsPlist "$RL_EXPORT_OPTIONS" -allowProvisioningUpdates >"$out/xcode-export.log" 2>&1 || { echo "Export failed; see $out/xcode-export.log" >&2; exit 1; }
  shopt -s nullglob; ipas=("$out"/ipa/*.ipa); [[ ${#ipas[@]} == 1 ]] || { echo 'Expected exactly one IPA.' >&2; exit 1; }
  echo "BUILD SUCCEEDED: ${ipas[0]}"
  if (( upload )); then
